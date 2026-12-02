@@ -177,6 +177,16 @@ function todos(d) {
     if (fl.bookings.new) add('bad', `${fl.bookings.new} nouvelle${fl.bookings.new > 1 ? 's' : ''} demande${fl.bookings.new > 1 ? 's' : ''} de booking`, 'Floriqa', 'https://floriqa.xyz/admin/');
     if (fl.access_requests) add('warn', `${fl.access_requests} demande${fl.access_requests > 1 ? 's' : ''} d'accès à la room`, 'Floriqa', 'https://floriqa.xyz/admin/');
   }
+  const kc = P.kolchay, KA = 'https://kolchay.pages.dev/admin/', pl = (v, a, b) => v > 1 ? b : a;
+  if (kc && isErr(kc)) add('warn', `KolChay : ${kc.error}`, 'KolChay');
+  else if (kc) {
+    if (kc.open) add('bad', `${kc.open} demande${pl(kc.open, '', 's')} sans prestataire`, 'KolChay', KA);
+    if (kc.pros_pending) add('warn', `${kc.pros_pending} prestataire${pl(kc.pros_pending, '', 's')} à valider`, 'KolChay', KA);
+    if (kc.skills_pending) add('warn', `${kc.skills_pending} service${pl(kc.skills_pending, '', 's')} de prestataire à valider`, 'KolChay', KA);
+    if (kc.proposals_pending) add('info', `${kc.proposals_pending} nouveau${pl(kc.proposals_pending, '', 'x')} service${pl(kc.proposals_pending, '', 's')} proposé${pl(kc.proposals_pending, '', 's')}`, 'KolChay', KA);
+    if (kc.disputes_open) add('warn', `${kc.disputes_open} avis contesté${pl(kc.disputes_open, '', 's')} à arbitrer`, 'KolChay', KA);
+    if (kc.dir_reports + kc.dir_missing) add('info', `${kc.dir_reports + kc.dir_missing} signalement${pl(kc.dir_reports + kc.dir_missing, '', 's')} dans l'annuaire`, 'KolChay', KA);
+  }
   if (isErr(P.egoshot)) add('warn', `EgoShot : ${P.egoshot.error}`, 'EgoShot');
   if (isErr(P.paradisme)) add('warn', `Paradisme : ${P.paradisme.error}`, 'Paradisme');
   for (const x of d.domains) if (x.expires && days(x.expires) < 45) add(days(x.expires) < 15 ? 'bad' : 'warn', `Le domaine ${x.domain} expire dans ${days(x.expires)} jours`, 'Domaines');
@@ -228,6 +238,24 @@ function renderProjects(d) {
     </div>
     ${fl.recent.length ? `<table>${fl.recent.map((b) => `<tr><td><b>${esc(b.artist_name)}</b> · ${esc(b.event || '')}<br><span class="muted">${esc([b.city, b.dates].filter(Boolean).join(' · '))}</span></td><td class="r">${ago(b.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Aucune nouvelle demande de booking.</div>'}
   `, [['Admin', 'https://floriqa.xyz/admin/'], ['Site', 'https://floriqa.xyz']]));
+
+  const kc = P.kolchay;
+  if (kc) out.push(card('KolChay', pillFor(site('kolchay')), isErr(kc) ? `<div class="err">${esc(kc.error)}</div>` : `
+    <div class="stats">
+      ${stat(n(kc.open), 'sans prestataire', kc.open ? 'hl' : '')}
+      ${stat(n(kc.running), 'missions en cours')}
+      ${stat(n(kc.done_month), 'terminées ce mois')}
+      ${stat(n(kc.requests_today), "demandes aujourd'hui")}
+      ${stat(nf.format(Math.round(kc.revenue_month || 0)) + ' DT', 'volume ce mois')}
+      ${stat(n(kc.pros_pending + kc.skills_pending), 'validations', kc.pros_pending + kc.skills_pending ? 'alert' : '')}
+    </div>
+    ${kc.open_recent.length ? `<table>${kc.open_recent.map((r) => `<tr><td><b>${r.code ? '#' + esc(r.code) + ' · ' : ''}${esc(r.service)}</b><br><span class="muted">${esc(r.city || '')}</span></td><td class="r">${r.price ? esc(r.price) + ' DT<br>' : ''}${ago(r.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Aucune demande en attente de prestataire.</div>'}
+    <div class="list">
+      <div class="row"><span class="grow muted">Clients inscrits · prestataires actifs</span><b>${n(kc.clients)} · ${n(kc.pros_active)}</b></div>
+      <div class="row"><span class="grow muted">Demandes sur 7 jours</span><b>${n(kc.requests_week)}</b></div>
+      <div class="row"><span class="grow muted">Sources annuaire / TV en erreur</span><b style="${kc.sources_err ? 'color:var(--warn)' : ''}">${n(kc.sources_err)} / ${n(kc.sources_total)}</b></div>
+    </div>
+  `, [['Back-office', 'https://kolchay.pages.dev/admin/'], ['App', 'https://kolchay.pages.dev/'], ['Pro', 'https://kolchay.pages.dev/pro/']]));
 
   const eg = P.egoshot, voice = site('voice');
   out.push(card('EgoShot', voice ? (voice.ok ? '<span class="pill ok">vocal OK</span>' : '<span class="pill bad">vocal hors ligne</span>') : '', isErr(eg) ? `<div class="err">${esc(eg.error)}</div>` : `
@@ -349,7 +377,7 @@ async function renderNotif() {
     const on = sub && Notification.permission === 'granted';
     html += on
       ? `<div class="row"><span class="dot ok"></span><span class="grow">Activées sur cet appareil</span></div>
-         <div class="muted" style="font-size:13px">Tu es prévenu pour : nouvelle commande Quiet Sense, stock bas, demande de booking ou d'accès Floriqa, site ou serveur vocal en panne, domaine qui expire. Vérification chaque minute.</div>
+         <div class="muted" style="font-size:13px">Tu es prévenu pour : nouvelle commande Quiet Sense, stock bas, demande de booking ou d'accès Floriqa, nouvelle demande ou validation KolChay, site ou serveur vocal en panne, domaine qui expire. Vérification chaque minute.</div>
          <div class="card-f"><button class="btn primary" id="notifTest">Envoyer un test</button><button class="btn" id="notifOff">Désactiver ici</button></div>`
       : `<div class="muted" style="font-size:14px">Reçois une alerte sur cet appareil dès qu'un projet a quelque chose à traiter, même quand l'app est fermée.</div>
          <div class="card-f"><button class="btn primary" id="notifOn">Activer les notifications</button></div>`;

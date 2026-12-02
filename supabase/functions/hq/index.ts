@@ -37,6 +37,7 @@ const SITES = [
   { id: 'egoshot', name: 'EgoShot (jeu)', url: 'https://hamedkm.github.io/egoshot-play/' },
   { id: 'paradisme', name: 'Paradisme', url: 'https://paradisme.pages.dev' },
   { id: 'voice', name: 'Serveur vocal EgoShot (OVH)', url: 'https://voice.minebeatstudios.com' },
+  { id: 'kolchay', name: 'KolChay', url: 'https://kolchay.pages.dev/' },
 ];
 const DOMAINS = ['quiet-sense.com', 'billiejeanrecords.com', 'floriqa.xyz', 'minebeatstudios.com', 'minebeat.org'];
 
@@ -124,9 +125,52 @@ async function paradisme(db: any, t: ReturnType<typeof tunisStarts>) {
   };
 }
 
+// ---------- KolChay ----------
+const KC_RUNNING = ['assigned', 'en_route', 'start_requested', 'in_progress', 'payment_requested'];
+const fr = (j: any) => (j && (j.fr || j.en || Object.values(j)[0])) || '';
+async function kolchay(db: any, t: ReturnType<typeof tunisStarts>) {
+  const head = { count: 'exact', head: true };
+  const [svc, open, running, doneMonth, pros, skills, props, disputes, reports, missing, src, tv] = await Promise.all([
+    db.from('kc_services').select('id,name'),
+    db.from('kc_requests').select('id,code,service_id,city,price,created_at').eq('status', 'open').order('created_at', { ascending: false }).limit(200),
+    db.from('kc_requests').select('id', head).in('status', KC_RUNNING),
+    db.from('kc_requests').select('price').eq('status', 'done').gte('updated_at', t.month).limit(10000),
+    db.from('kc_pros').select('user_id,display_name').eq('status', 'pending').limit(200),
+    db.from('kc_pro_skills').select('pro_id,service_id').eq('status', 'pending').limit(200),
+    db.from('kc_service_proposals').select('id,label').eq('status', 'pending').limit(200),
+    db.from('kc_rating_disputes').select('id').eq('status', 'open').limit(200),
+    db.from('kc_dir_reports').select('id', head).eq('status', 'pending'),
+    db.from('kc_dir_missing').select('id', head).eq('done', false),
+    db.from('kc_dir_sources').select('id,last_error').eq('enabled', true),
+    db.from('kc_tv_sources').select('id,last_error').eq('enabled', true),
+  ]);
+  for (const r of [svc, open, doneMonth, pros, skills, props, disputes]) if (r.error) throw r.error;
+  const name = new Map((svc.data || []).map((x: any) => [x.id, fr(x.name)]));
+  const done = doneMonth.data || [];
+  return {
+    open: (open.data || []).length,
+    running: running.count || 0,
+    done_month: done.length,
+    revenue_month: done.reduce((s: number, r: any) => s + (+r.price || 0), 0),
+    requests_today: await count(db.from('kc_requests').select('id', head).gte('created_at', t.day)),
+    requests_week: await count(db.from('kc_requests').select('id', head).gte('created_at', t.week)),
+    clients: await count(db.from('kc_profiles').select('id', head)),
+    pros_active: await count(db.from('kc_pros').select('user_id', head).eq('status', 'active')),
+    open_list: (open.data || []).map((r: any) => ({ id: r.id, code: r.code, service: name.get(r.service_id) || 'Service', city: r.city, price: r.price, created_at: r.created_at })),
+    pros_pending: pros.data || [],
+    skills_pending: (skills.data || []).map((x: any) => ({ key: x.pro_id + ':' + x.service_id, service: name.get(x.service_id) || 'Service' })),
+    proposals_pending: props.data || [],
+    disputes_open: disputes.data || [],
+    dir_reports: reports.count || 0,
+    dir_missing: missing.count || 0,
+    sources_err: (src.data || []).filter((x: any) => x.last_error).length + (tv.data || []).filter((x: any) => x.last_error).length,
+    sources_total: (src.data || []).length + (tv.data || []).length,
+  };
+}
+
 async function collect(db: any, withDomains: boolean) {
   const t = tunisStarts();
-  const [qs, fl, eg, pa, sites, domains, supa] = await Promise.all([
+  const [qs, fl, eg, pa, sites, domains, supa, kc] = await Promise.all([
     safe(quietSense),
     safe(() => floriqa(db, t)),
     safe(() => egoshot(db, t)),
@@ -134,11 +178,12 @@ async function collect(db: any, withDomains: boolean) {
     Promise.all(SITES.map(checkSite)),
     withDomains ? Promise.all(DOMAINS.map(domainExpiry)) : Promise.resolve([] as any[]),
     safe(async () => { const { data, error } = await db.rpc('hq_db_stats'); if (error) throw error; return data; }),
+    safe(() => kolchay(db, t)),
   ]);
   return {
     ok: true,
     at: new Date().toISOString(),
-    projects: { quiet_sense: qs, floriqa: fl, egoshot: eg, paradisme: pa, bjr: { connected: false } },
+    projects: { quiet_sense: qs, floriqa: fl, egoshot: eg, paradisme: pa, kolchay: kc, bjr: { connected: false } },
     sites, domains,
     supabase: { project: 'Paradisme', limits: { db_bytes: 500 * 1024 * 1024, storage_bytes: 1024 * 1024 * 1024 }, ...(supa as any) },
   } as any;
@@ -207,6 +252,18 @@ async function scan(db: any) {
     }
     st.acc_seen = st.acc_seen.slice(-300);
   }
+  const kc = P.kolchay;
+  if (kc && !kc.error) {
+    const kFirst = !st.kc_init; st.kc_init = true;
+    const KA = 'https://kolchay.pages.dev/admin/';
+    const seen = (k: string) => (st[k] ||= []);
+    const fresh = (k: string, id: string) => { const l = seen(k); if (l.includes(id)) return false; l.push(id); if (l.length > 300) l.splice(0, l.length - 300); return !kFirst; };
+    for (const r of [...kc.open_list].reverse()) if (fresh('kc_req', r.id)) out.push({ title: '🧰 KolChay · nouvelle demande', body: [r.code ? '#' + r.code : '', r.service, r.city, r.price ? r.price + ' DT' : ''].filter(Boolean).join(' · '), url: KA, tag: 'kc-' + r.id });
+    for (const p of kc.pros_pending) if (fresh('kc_pro', p.user_id)) out.push({ title: '🪪 KolChay · prestataire à valider', body: p.display_name || 'Nouveau prestataire', url: KA, tag: 'kc-pro-' + p.user_id });
+    for (const x of kc.skills_pending) if (fresh('kc_skill', x.key)) out.push({ title: '✅ KolChay · service à valider', body: `Demande pour « ${x.service} »`, url: KA, tag: 'kc-sk-' + x.key });
+    for (const x of kc.proposals_pending) if (fresh('kc_prop', String(x.id))) out.push({ title: '💡 KolChay · nouveau service proposé', body: x.label || 'Proposition d\'un prestataire', url: KA, tag: 'kc-pp-' + x.id });
+    for (const x of kc.disputes_open) if (fresh('kc_disp', String(x.id))) out.push({ title: '⚖️ KolChay · contestation d\'avis', body: 'Un avis est contesté, à arbitrer', url: KA, tag: 'kc-d-' + x.id });
+  }
   for (const s of d.sites) {
     const n = s.ok ? 0 : (st.down[s.id] || 0) + 1;
     if (n === 2) out.push({ title: '🔴 Site hors ligne', body: `${s.name} ne répond plus`, url: HQ, tag: 'down-' + s.id });
@@ -267,5 +324,7 @@ Deno.serve(async (req) => {
   }
   const d = await collect(db, true);
   for (const k of ['new_ids', 'access_list']) delete (d.projects.floriqa as any)?.[k];
+  const K = d.projects.kolchay as any;
+  if (K && !K.error) { K.open_recent = K.open_list.slice(0, 5); K.pros_pending = K.pros_pending.length; K.skills_pending = K.skills_pending.length; K.proposals_pending = K.proposals_pending.length; K.disputes_open = K.disputes_open.length; delete K.open_list; }
   return json(d);
 });
