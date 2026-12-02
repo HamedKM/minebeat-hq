@@ -102,6 +102,8 @@ async function egoshot(db: any, t: ReturnType<typeof tunisStarts>) {
   return {
     players: await count(db.from('egoshot_players').select('id', head)),
     players_today: await count(db.from('egoshot_players').select('id', head).gte('created_at', t.day)),
+    players_week: await count(db.from('egoshot_players').select('id', head).gte('created_at', t.week)),
+    players_month: await count(db.from('egoshot_players').select('id', head).gte('created_at', t.month)),
     banned: await count(db.from('egoshot_players').select('id', head).eq('banned', true)),
     rooms_live: (rooms || []).length,
     playing_now: (rooms || []).filter((r: any) => r.status === 'playing').reduce((s: number, r: any) => s + (r.players || 0), 0),

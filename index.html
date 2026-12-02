@@ -217,6 +217,11 @@ function renderProjects(d) {
       ${stat(dt(qs.money.cashed_month), 'encaissé ce mois')}
       ${stat(dt(qs.money.to_collect), 'à encaisser')}
     </div>
+    ${qs.visits ? `<div class="stats">
+      ${stat(n(qs.visits.today), "visiteurs aujourd'hui", 'hl')}
+      ${stat('+' + n(qs.visits.today_new), 'nouveaux')}
+      ${stat(n(qs.visits.week), 'visiteurs 7 j')}
+    </div><div class="row"><span class="grow muted">Hier</span><b>${n(qs.visits.yesterday)} visiteurs</b></div>` : ''}
     ${qs.recent.length ? `<table>${qs.recent.slice(0, 5).map((o) => `<tr><td><b>${esc(o.number)}</b> · ${esc(o.customer_name || '—')}<br><span class="muted">${QS_PAY[o.payment_method] || esc(o.payment_method)} · ${QS_STATUS[o.status] || esc(o.status)}</span></td><td class="r">${dt(o.total)}<br>${ago(o.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Aucune commande pour le moment.</div>'}
     ${qs.low_stock.length ? `<div class="list"><div class="muted">Stock bas :</div>${qs.low_stock.slice(0, 4).map((p) => `<div class="row"><span class="grow">${esc(p.name)}</span><b>${p.stock}</b></div>`).join('')}</div>` : ''}
   `, [['Admin', 'https://quiet-sense.com/admin'], ['Boutique', 'https://quiet-sense.com']]));
@@ -263,9 +268,14 @@ function renderProjects(d) {
       ${stat(n(eg.playing_now), 'en partie maintenant', eg.playing_now ? 'hl' : '')}
       ${stat(n(eg.rooms_live), 'salons ouverts')}
       ${stat(n(eg.matches_today), "parties aujourd'hui")}
-      ${stat(n(eg.players), 'joueurs inscrits')}
-      ${stat('+' + n(eg.players_today), "nouveaux aujourd'hui")}
+      ${stat(n(eg.in_lobby_now), 'dans les salons')}
+      ${stat('+' + n(eg.players_today), "inscrits aujourd'hui")}
       ${stat(n(eg.ads_today), "pubs vues aujourd'hui")}
+    </div>
+    <div class="stats">
+      ${stat(n(eg.players), 'inscrits au total', 'hl')}
+      ${stat('+' + n(eg.players_week ?? 0), 'inscrits 7 j')}
+      ${stat('+' + n(eg.players_month ?? 0), 'inscrits ce mois')}
     </div>
     <div class="list"><div class="row"><span class="grow muted">Parties sur 7 jours</span><b>${n(eg.matches_week)}</b></div>
     <div class="row"><span class="grow muted">Joueurs bannis</span><b>${n(eg.banned)}</b></div></div>
