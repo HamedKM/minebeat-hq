@@ -73,11 +73,17 @@ td.r{text-align:right;color:var(--muted);white-space:nowrap}
 .login-box label{font-size:13px;color:var(--muted);display:flex;gap:8px;justify-content:center;align-items:center}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}
 @keyframes s{to{transform:rotate(360deg)}}
+#ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 8px);transform:translate(-50%,-60px);z-index:50;width:40px;height:40px;border-radius:50%;background:var(--panel2);border:1px solid var(--line);display:grid;place-items:center;font-size:18px;color:var(--pink);opacity:0;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#ptr.go{transition:transform .2s,opacity .2s}
+#ptr .ic{display:inline-block;transition:transform .1s}
+#ptr.spin .ic{animation:s 0.8s linear infinite}
+html,body{overscroll-behavior-y:contain}
 .hidden{display:none!important}
 @media (max-width:420px){.grid{grid-template-columns:1fr}.stat b{font-size:20px}}
 </style>
 </head>
 <body>
+<div id="ptr"><span class="ic">↻</span></div>
 <div class="wrap">
 
 <section id="login" class="hidden">
@@ -404,6 +410,31 @@ async function renderNotif() {
 }
 $('#bell').onclick = () => { const b = $('#notifBox'); b.classList.toggle('hidden'); if (!b.classList.contains('hidden')) renderNotif(); };
 if (pushOK) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- Tirer vers le bas pour actualiser ----------
+(() => {
+  const ptr = $('#ptr'), ic = ptr.querySelector('.ic'), MAX = 110, TRIG = 70;
+  let y0 = null, dy = 0, busy = false;
+  const set = (d, anim) => { ptr.classList.toggle('go', !!anim); const p = Math.min(d, MAX); ptr.style.transform = `translate(-50%, ${p - 60}px)`; ptr.style.opacity = Math.min(1, p / TRIG); ic.style.transform = `rotate(${p * 3}deg)`; };
+  const reset = () => { set(0, true); ptr.classList.remove('spin'); };
+  window.addEventListener('touchstart', (e) => {
+    if (busy || $('#app').classList.contains('hidden') || window.scrollY > 0 || e.touches.length !== 1) { y0 = null; return; }
+    y0 = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = (e.touches[0].clientY - y0) * 0.55;
+    if (dy <= 0 || window.scrollY > 0) { set(0); return; }
+    if (e.cancelable) e.preventDefault();
+    set(dy);
+  }, { passive: false });
+  window.addEventListener('touchend', async () => {
+    if (y0 === null) return; y0 = null;
+    if (dy < TRIG) { reset(); return; }
+    busy = true; set(TRIG, true); ptr.classList.add('spin');
+    try { if (navigator.vibrate) navigator.vibrate(10); await load(); } finally { busy = false; reset(); }
+  });
+})();
 
 $('#refresh').onclick = load;
 $('#logout').onclick = logout;
