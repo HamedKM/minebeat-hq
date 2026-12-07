@@ -20,7 +20,7 @@ self.addEventListener('notificationclick', (e) => {
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (url.startsWith(self.location.origin) || url.startsWith('./')) {
-      for (const w of wins) { await w.focus(); return; }
+      for (const w of wins) { try { if (w.url !== url && 'navigate' in w) await w.navigate(url); } catch {} await w.focus(); return; }
     }
     await self.clients.openWindow(url);
   })());

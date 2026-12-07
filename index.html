@@ -193,6 +193,12 @@ function todos(d) {
     if (kc.disputes_open) add('warn', `${kc.disputes_open} avis contesté${pl(kc.disputes_open, '', 's')} à arbitrer`, 'KolChay', KA);
     if (kc.dir_reports + kc.dir_missing) add('info', `${kc.dir_reports + kc.dir_missing} signalement${pl(kc.dir_reports + kc.dir_missing, '', 's')} dans l'annuaire`, 'KolChay', KA);
   }
+  const cr = P.crm;
+  if (cr && isErr(cr)) add('warn', `CRM : ${cr.error}`, 'CRM');
+  else if (cr) {
+    for (const t of cr.now.slice(0, 6)) add(t.late ? 'bad' : (t.priority === 'haute' ? 'bad' : 'warn'), `${t.number} · ${t.title}${t.late ? ' (en retard)' : t.today ? " (aujourd'hui)" : ''}`, 'CRM · tâche', '#crm');
+    if (cr.now.length > 6) add('warn', `+ ${cr.now.length - 6} autres tâches à traiter`, 'CRM', '#crm');
+  }
   if (isErr(P.egoshot)) add('warn', `EgoShot : ${P.egoshot.error}`, 'EgoShot');
   if (isErr(P.paradisme)) add('warn', `Paradisme : ${P.paradisme.error}`, 'Paradisme');
   for (const x of d.domains) if (x.expires && days(x.expires) < 45) add(days(x.expires) < 15 ? 'bad' : 'warn', `Le domaine ${x.domain} expire dans ${days(x.expires)} jours`, 'Domaines');
@@ -212,6 +218,28 @@ const pillFor = (site) => site ? (site.ok ? '<span class="pill ok">en ligne</spa
 function renderProjects(d) {
   const P = d.projects, site = (id) => d.sites.find((s) => s.id === id);
   const out = [];
+
+  const cr = P.crm;
+  if (cr) {
+    const PR = { haute: '❗', normale: '', basse: '' };
+    const fd = (d) => d ? d.split('-').reverse().slice(0, 2).join('/') : '';
+    const when = (t) => t.late ? `<span style="color:var(--bad)">en retard · ${fd(t.due_date)}</span>` : t.today ? `<span style="color:var(--warn)">aujourd'hui</span>` : t.due_date ? 'échéance ' + fd(t.due_date) : (t.remind_at ? 'rappel ' + new Date(t.remind_at).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) : '');
+    const row = (t) => `<tr><td><b>${PR[t.priority] || ''} ${esc(t.number)}</b> · ${esc(t.title)}${t.project ? `<br><span class="muted">${esc(t.project)}</span>` : ''}</td><td class="r">${when(t)}</td></tr>`;
+    out.push(`<div id="crm" style="grid-column:1/-1">` + card('CRM · tâches et sujets', cr.error ? '' : (cr.now.length ? `<span class="pill bad">${cr.now.length} à traiter</span>` : '<span class="pill ok">à jour</span>'), isErr(cr) ? `<div class="err">${esc(cr.error)}</div>` : `
+      <div class="stats">
+        ${stat(n(cr.now.length), 'à traiter maintenant', cr.now.length ? 'hl' : '')}
+        ${stat(n(cr.late), 'en retard', cr.late ? 'alert' : '')}
+        ${stat(n(cr.soon.length), 'dans les 7 jours')}
+        ${stat(n(cr.open_tasks), 'tâches ouvertes')}
+        ${stat(n(cr.topics_high.length), 'sujets prioritaires', cr.topics_high.length ? 'alert' : '')}
+        ${stat(n(cr.done_week), 'faites en 7 j')}
+      </div>
+      ${cr.now.length ? `<div class="muted">À traiter maintenant</div><table>${cr.now.map(row).join('')}</table>` : '<div class="muted">Aucune tâche à traiter pour le moment.</div>'}
+      ${cr.soon.length ? `<div class="muted">À venir (7 jours)</div><table>${cr.soon.map(row).join('')}</table>` : ''}
+      ${cr.topics_high.length ? `<div class="muted">Sujets prioritaires ouverts</div><table>${cr.topics_high.map((t) => `<tr><td><b>❗ ${esc(t.number)}</b> · ${esc(t.title)}${t.project ? `<br><span class="muted">${esc(t.project)}</span>` : ''}</td><td class="r">${t.status === 'en_cours' ? 'en cours' : 'ouvert'}</td></tr>`).join('')}</table>` : ''}
+      <div class="muted" style="font-size:12px">Rappels sur ton téléphone : à l'heure de rappel de chaque tâche, chaque matin à 8 h (tâches du jour et en retard), à la création d'un sujet prioritaire, et le lundi à 9 h (sujets prioritaires ouverts).</div>
+    `, []) + '</div>');
+  }
 
   const qs = P.quiet_sense;
   out.push(card('Quiet Sense', pillFor(site('quiet-sense')), isErr(qs) ? `<div class="err">${esc(qs.error)}</div>` : `
@@ -320,9 +348,10 @@ function renderInfra(d) {
 
 function render(d) {
   const t = todos(d);
-  $('#todo').innerHTML = t.length ? t.map((x) => `<${x.href ? `a href="${x.href}" target="_blank" rel="noopener"` : 'div'} class="todo-item"><span class="dot ${x.lvl}"></span><span class="grow">${esc(x.text)}</span><span class="tag">${esc(x.tag)}</span></${x.href ? 'a' : 'div'}>`).join('')
+  $('#todo').innerHTML = t.length ? t.map((x) => `<${x.href ? `a href="${x.href}"${x.href.startsWith('#') ? '' : ' target="_blank" rel="noopener"'}` : 'div'} class="todo-item"><span class="dot ${x.lvl}"></span><span class="grow">${esc(x.text)}</span><span class="tag">${esc(x.tag)}</span></${x.href ? 'a' : 'div'}>`).join('')
     : '<div class="todo-item"><span class="dot ok"></span><span class="grow">Rien d\'urgent. Tout est sous contrôle.</span></div>';
   renderProjects(d); renderInfra(d);
+  if (location.hash === '#crm' && !window.__crmDone) { window.__crmDone = true; document.getElementById('crm')?.scrollIntoView({ behavior: 'smooth' }); }
   $('#updated').textContent = 'Mis à jour à ' + new Date(d.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   document.title = (t.filter((x) => x.lvl === 'bad').length ? `(${t.filter((x) => x.lvl === 'bad').length}) ` : '') + 'Minebeat HQ';
 }
@@ -400,6 +429,8 @@ async function renderNotif() {
     const dv = await call('devices').catch(() => ({ devices: [] }));
     if (dv.devices?.length) html += `<div class="list"><div class="muted">Appareils prévenus :</div>${dv.devices.map((x) => `<div class="row">• ${esc(x.label || 'Appareil')}</div>`).join('')}</div>`;
   }
+  const hist = await call('history').catch(() => ({ items: [] }));
+  html += `<div class="list"><div class="muted">Dernières notifications</div>${hist.items?.length ? `<table>${hist.items.map((x) => `<tr><td><b>${esc(x.title)}</b><br><span class="muted">${esc(x.body || '')}</span></td><td class="r">${ago(x.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Aucune pour le moment.</div>'}</div>`;
   html += '<div id="notifMsg" class="muted" style="font-size:13px"></div>';
   box.innerHTML = html;
   $('#notifClose').onclick = () => box.classList.add('hidden');
@@ -441,6 +472,7 @@ $('#logout').onclick = logout;
 document.addEventListener('visibilitychange', () => { if (!document.hidden && password && !$('#app').classList.contains('hidden')) load(); });
 
 if (password) showApp(); else logout();
+window.addEventListener('hashchange', () => document.getElementById('crm')?.scrollIntoView({ behavior: 'smooth' }));
 </script>
 </body>
 </html>

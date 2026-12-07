@@ -170,9 +170,38 @@ async function kolchay(db: any, t: ReturnType<typeof tunisStarts>) {
   };
 }
 
+// ---------- CRM (tâches et sujets, projet Atlas) ----------
+const tunisToday = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+const tunisHour = () => new Date(Date.now() + 3600e3).getUTCHours();
+async function crm(db: any) {
+  const c = await cfg(db, 'atlas_crm');
+  if (!c) return { error: 'CRM non relié' };
+  const r = await timed(fetch(c.url, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: c.anon }, body: JSON.stringify({ p_key: c.key }) }), 9000);
+  if (!r.ok) return { error: 'Le CRM a répondu ' + r.status };
+  const j = await r.json();
+  const now = Date.now(), today = tunisToday(), in7 = new Date(now + 3600e3 + 7 * 864e5).toISOString().slice(0, 10);
+  const tasks = (j.tasks || []).map((t: any) => ({
+    ...t,
+    late: !!(t.due_date && t.due_date < today),
+    today: t.due_date === today,
+    reminded: !!(t.remind_at && new Date(t.remind_at).getTime() <= now),
+  }));
+  const now_list = tasks.filter((t: any) => t.late || t.today || t.reminded);
+  const soon = tasks.filter((t: any) => !now_list.includes(t) && ((t.due_date && t.due_date <= in7) || (t.remind_at && t.remind_at.slice(0, 10) <= in7)));
+  const topics = j.topics || [];
+  return {
+    open_tasks: tasks.length,
+    now: now_list, soon, late: tasks.filter((t: any) => t.late).length,
+    topics_high: topics.filter((t: any) => t.priority === 'haute'),
+    topics_open: topics.length,
+    done_week: j.done_week || 0,
+    all_tasks: tasks,
+  };
+}
+
 async function collect(db: any, withDomains: boolean) {
   const t = tunisStarts();
-  const [qs, fl, eg, pa, sites, domains, supa, kc] = await Promise.all([
+  const [qs, fl, eg, pa, sites, domains, supa, kc, cr] = await Promise.all([
     safe(quietSense),
     safe(() => floriqa(db, t)),
     safe(() => egoshot(db, t)),
@@ -181,11 +210,12 @@ async function collect(db: any, withDomains: boolean) {
     withDomains ? Promise.all(DOMAINS.map(domainExpiry)) : Promise.resolve([] as any[]),
     safe(async () => { const { data, error } = await db.rpc('hq_db_stats'); if (error) throw error; return data; }),
     safe(() => kolchay(db, t)),
+    safe(() => crm(db)),
   ]);
   return {
     ok: true,
     at: new Date().toISOString(),
-    projects: { quiet_sense: qs, floriqa: fl, egoshot: eg, paradisme: pa, kolchay: kc, bjr: { connected: false } },
+    projects: { quiet_sense: qs, floriqa: fl, egoshot: eg, paradisme: pa, kolchay: kc, crm: cr, bjr: { connected: false } },
     sites, domains,
     supabase: { project: 'Paradisme', limits: { db_bytes: 500 * 1024 * 1024, storage_bytes: 1024 * 1024 * 1024 }, ...(supa as any) },
   } as any;
@@ -198,6 +228,7 @@ const HQ = 'https://hq.minebeat.org/';
 
 async function notifyAll(db: any, items: { title: string; body: string; url?: string; tag?: string }[]) {
   if (!items.length) return { sent: 0 };
+  await db.from('hq_notif_log').insert(items.map((i) => ({ title: i.title, body: i.body, url: i.url || HQ })));
   const vapid = await cfg(db, 'vapid') as Vapid;
   const { data: subs } = await db.from('hq_push_subs').select('endpoint,p256dh,auth');
   let list = items;
@@ -266,6 +297,39 @@ async function scan(db: any) {
     for (const x of kc.proposals_pending) if (fresh('kc_prop', String(x.id))) out.push({ title: '💡 KolChay · nouveau service proposé', body: x.label || 'Proposition d\'un prestataire', url: KA, tag: 'kc-pp-' + x.id });
     for (const x of kc.disputes_open) if (fresh('kc_disp', String(x.id))) out.push({ title: '⚖️ KolChay · contestation d\'avis', body: 'Un avis est contesté, à arbitrer', url: KA, tag: 'kc-d-' + x.id });
   }
+  const cr = P.crm;
+  if (cr && !cr.error) {
+    const today = tunisToday(), h = tunisHour(), CU = HQ + '#crm';
+    const rem = (st.crm_rem ||= []);
+    const lbl = (t: any) => `${t.number} · ${t.title}`;
+    for (const t of cr.all_tasks) {
+      if (!t.remind_at) continue;
+      const due = new Date(t.remind_at).getTime();
+      const k = t.id + '@' + t.remind_at;
+      if (due > Date.now() || rem.includes(k)) continue;
+      rem.push(k);
+      if (Date.now() - due < 36 * 3600e3) out.push({ title: (t.priority === 'haute' ? '⏰❗ ' : '⏰ ') + 'Rappel CRM', body: lbl(t) + (t.due_date ? ` · échéance ${t.due_date.split('-').reverse().join('/')}` : ''), url: CU, tag: 'crm-r-' + t.id });
+    }
+    if (rem.length > 300) rem.splice(0, rem.length - 300);
+    if (h >= 8 && st.crm_due_day !== today) {
+      st.crm_due_day = today;
+      const td = cr.all_tasks.filter((t: any) => t.today);
+      if (td.length) out.push({ title: '📅 CRM · à faire aujourd\'hui', body: td.length === 1 ? lbl(td[0]) : `${td.length} tâches : ` + td.map((t: any) => t.number).join(', '), url: CU, tag: 'crm-today' });
+      if (cr.late) out.push({ title: '⚠️ CRM · tâches en retard', body: `${cr.late} tâche${cr.late > 1 ? 's' : ''} en retard dans ton CRM`, url: CU, tag: 'crm-late' });
+    }
+    const tFirst = !st.crm_init; st.crm_init = true;
+    const tseen = (st.crm_topics ||= []);
+    for (const t of cr.topics_high) {
+      if (tseen.includes(t.id)) continue;
+      tseen.push(t.id);
+      if (!tFirst) out.push({ title: '📌 CRM · sujet important', body: `${t.number} · ${t.title}`, url: CU, tag: 'crm-t-' + t.id });
+    }
+    const wk = new Date(Date.now() + 3600e3); const monday = wk.getUTCDay() === 1;
+    if (monday && h >= 9 && st.crm_week !== today && cr.topics_high.length) {
+      st.crm_week = today;
+      out.push({ title: '📌 CRM · sujets importants ouverts', body: `${cr.topics_high.length} sujet${cr.topics_high.length > 1 ? 's' : ''} prioritaire${cr.topics_high.length > 1 ? 's' : ''} à suivre cette semaine`, url: CU, tag: 'crm-week' });
+    }
+  }
   for (const s of d.sites) {
     const n = s.ok ? 0 : (st.down[s.id] || 0) + 1;
     if (n === 2) out.push({ title: '🔴 Site hors ligne', body: `${s.name} ne répond plus`, url: HQ, tag: 'down-' + s.id });
@@ -321,6 +385,10 @@ Deno.serve(async (req) => {
     const { data } = await db.from('hq_push_subs').select('label,created_at').order('created_at');
     return json({ ok: true, devices: data || [] });
   }
+  if (body.action === 'history') {
+    const { data } = await db.from('hq_notif_log').select('title,body,url,created_at').order('created_at', { ascending: false }).limit(40);
+    return json({ ok: true, items: data || [] });
+  }
   if (body.action === 'test') {
     return json({ ok: true, ...(await notifyAll(db, [{ title: 'Minebeat HQ', body: 'Les notifications fonctionnent ✅', url: HQ, tag: 'hq-test' }])) });
   }
@@ -328,5 +396,6 @@ Deno.serve(async (req) => {
   for (const k of ['new_ids', 'access_list']) delete (d.projects.floriqa as any)?.[k];
   const K = d.projects.kolchay as any;
   if (K && !K.error) { K.open_recent = K.open_list.slice(0, 5); K.pros_pending = K.pros_pending.length; K.skills_pending = K.skills_pending.length; K.proposals_pending = K.proposals_pending.length; K.disputes_open = K.disputes_open.length; delete K.open_list; }
+  if (d.projects.crm && !d.projects.crm.error) delete d.projects.crm.all_tasks;
   return json(d);
 });
