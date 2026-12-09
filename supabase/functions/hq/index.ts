@@ -84,6 +84,38 @@ async function quietSense() {
   return await r.json();
 }
 
+// ---------- Cloudflare : quotas gratuits du jour (compte Quiet Sense / Floriqa) ----------
+// Jeton API en lecture seule « Account Analytics: Read » dans le secret Supabase CF_API_TOKEN.
+// Les quotas se remettent à zéro à minuit UTC (1 h à Tunis).
+const CF_LIMITS = { d1_rows_read: 5_000_000, d1_rows_written: 100_000, workers_requests: 100_000 };
+const CF_ALERT = 0.7; // alerte à 70 %
+async function cloudflare() {
+  const token = (Deno.env.get('CF_API_TOKEN') || '').trim();
+  const account = (Deno.env.get('CF_ACCOUNT_ID') || '9b762959cabdf2dcdcd902f0d7981d7e').trim();
+  if (!token) return { error: 'Jeton Cloudflare (CF_API_TOKEN) pas encore ajouté dans Supabase' };
+  const now = new Date(); const day = now.toISOString().slice(0, 10);
+  const query = `query($acc: string!, $day: Date!, $from: Time!, $to: Time!) { viewer { accounts(filter: { accountTag: $acc }) {
+    d1: d1AnalyticsAdaptiveGroups(limit: 100, filter: { date_geq: $day, date_leq: $day }) { sum { readQueries writeQueries rowsRead rowsWritten } }
+    w: workersInvocationsAdaptive(limit: 1000, filter: { datetime_geq: $from, datetime_leq: $to }) { sum { requests errors } dimensions { scriptName } }
+  } } }`;
+  const r = await timed(fetch('https://api.cloudflare.com/client/v4/graphql', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables: { acc: account, day, from: day + 'T00:00:00Z', to: now.toISOString() } }),
+  }), 9000);
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || j.errors?.length) return { error: 'Cloudflare : ' + (j?.errors?.[0]?.message || 'réponse ' + r.status) };
+  const a = j.data?.viewer?.accounts?.[0] || {};
+  const sum = (list: any[], k: string) => (list || []).reduce((t, x) => t + (+x.sum?.[k] || 0), 0);
+  const byScript: Record<string, number> = {};
+  for (const x of a.w || []) byScript[x.dimensions?.scriptName || '?'] = (byScript[x.dimensions?.scriptName || '?'] || 0) + (+x.sum?.requests || 0);
+  return {
+    day, at: now.toISOString(), limits: CF_LIMITS, alert_ratio: CF_ALERT,
+    d1_rows_read: sum(a.d1, 'rowsRead'), d1_rows_written: sum(a.d1, 'rowsWritten'),
+    d1_queries: sum(a.d1, 'readQueries') + sum(a.d1, 'writeQueries'),
+    workers_requests: sum(a.w, 'requests'), workers_errors: sum(a.w, 'errors'), workers_by_script: byScript,
+  };
+}
+
 async function count(q: any) { const { count, error } = await q; if (error) throw error; return count || 0; }
 
 async function floriqa(db: any, t: ReturnType<typeof tunisStarts>) {
@@ -211,9 +243,9 @@ async function crm(db: any) {
   };
 }
 
-async function collect(db: any, withDomains: boolean) {
+async function collect(db: any, withDomains: boolean, withCf = true) {
   const t = tunisStarts();
-  const [qs, fl, eg, pa, sites, domains, supa, kc, cr] = await Promise.all([
+  const [qs, fl, eg, pa, sites, domains, supa, kc, cr, cf] = await Promise.all([
     safe(quietSense),
     safe(() => floriqa(db, t)),
     safe(() => egoshot(db, t)),
@@ -223,12 +255,13 @@ async function collect(db: any, withDomains: boolean) {
     safe(async () => { const { data, error } = await db.rpc('hq_db_stats'); if (error) throw error; return data; }),
     safe(() => kolchay(db, t)),
     safe(() => crm(db)),
+    withCf ? safe(cloudflare) : Promise.resolve(null),
   ]);
   return {
     ok: true,
     at: new Date().toISOString(),
     projects: { quiet_sense: qs, floriqa: fl, egoshot: eg, paradisme: pa, kolchay: kc, crm: cr, bjr: { connected: false } },
-    sites, domains,
+    sites, domains, cloudflare: cf,
     supabase: { project: 'Paradisme', limits: { db_bytes: 500 * 1024 * 1024, storage_bytes: 1024 * 1024 * 1024 }, ...(supa as any) },
   } as any;
 }
@@ -263,7 +296,8 @@ async function scan(db: any) {
   const today = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
   const prev = (await db.from('hq_state').select('value').eq('key', 'scan').maybeSingle()).data?.value as any;
   const st: any = prev ? structuredClone(prev) : { qs_seen: [], fl_seen: [], acc_seen: [], low_seen: [], down: {}, dom_day: '', dom_alerted: {} };
-  const d = await collect(db, st.dom_day !== today);
+  const cfDue = Date.now() - (st.cf_at || 0) >= 5 * 60e3; // quotas Cloudflare : toutes les 5 min
+  const d = await collect(db, st.dom_day !== today, cfDue);
   const out: { title: string; body: string; url?: string; tag?: string }[] = [];
   const P = d.projects;
 
@@ -347,6 +381,24 @@ async function scan(db: any) {
     if (n === 2) out.push({ title: '🔴 Site hors ligne', body: (s as any).error && (s as any).api_status !== undefined ? `${s.name} : ${(s as any).error}` : `${s.name} ne répond plus`, url: HQ, tag: 'down-' + s.id });
     if (n === 0 && (st.down[s.id] || 0) >= 2) out.push({ title: '🟢 Site rétabli', body: `${s.name} répond de nouveau`, url: HQ, tag: 'down-' + s.id });
     st.down[s.id] = n;
+  }
+  const cf = d.cloudflare;
+  if (cfDue) st.cf_at = Date.now();
+  if (cf && !cf.error) {
+    st.cf_alerted ||= {};
+    const fmt = (v: number) => new Intl.NumberFormat('fr-FR').format(Math.round(v));
+    const checks: [string, number, number, string][] = [
+      ['d1_rows_read', cf.d1_rows_read, CF_LIMITS.d1_rows_read, 'lignes lues D1 (base Quiet Sense)'],
+      ['workers_requests', cf.workers_requests, CF_LIMITS.workers_requests, 'requêtes Workers'],
+    ];
+    for (const [k, v, lim, label] of checks) {
+      const key = cf.day + ':' + k;
+      if (v >= lim * CF_ALERT && !st.cf_alerted[key]) {
+        st.cf_alerted[key] = true;
+        out.push({ title: '⚠️ Cloudflare · quota du jour à ' + Math.round(v / lim * 100) + ' %', body: `${fmt(v)} ${label} sur ${fmt(lim)} autorisées aujourd'hui. Au-delà, le site est coupé jusqu'à 1 h (heure de Tunis).`, url: HQ, tag: 'cf-' + k });
+      }
+    }
+    for (const k of Object.keys(st.cf_alerted)) if (!k.startsWith(cf.day)) delete st.cf_alerted[k];
   }
   if (st.dom_day !== today && d.domains.length) {
     st.dom_day = today;
