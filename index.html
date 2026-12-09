@@ -332,7 +332,7 @@ function renderProjects(d) {
 
 function renderInfra(d) {
   const sites = `<article class="card"><div class="card-h"><h2 class="grow">Sites</h2>${d.sites.every((s) => s.ok) ? '<span class="pill ok">tout va bien</span>' : '<span class="pill bad">problème</span>'}</div>
-    <table>${d.sites.map((s) => `<tr><td><span class="dot ${s.ok ? 'ok' : 'bad'}" style="display:inline-block;margin-right:8px"></span><a href="${s.url}" target="_blank" rel="noopener" style="text-decoration:none">${esc(s.name)}</a></td><td class="r">${s.ok ? s.ms + ' ms' : (s.status ? 'erreur ' + s.status : 'injoignable')}</td></tr>`).join('')}</table></article>`;
+    <table>${d.sites.map((s) => `<tr><td><span class="dot ${s.ok ? 'ok' : 'bad'}" style="display:inline-block;margin-right:8px"></span><a href="${s.url}" target="_blank" rel="noopener" style="text-decoration:none">${esc(s.name)}</a></td><td class="r">${s.ok ? s.ms + ' ms' + (s.products ? ` · ${s.products} capes` : '') : (s.error && s.api ? esc(s.error) : s.status ? 'erreur ' + s.status : 'injoignable')}</td></tr>`).join('')}</table></article>`;
   const doms = `<article class="card"><div class="card-h"><h2 class="grow">Noms de domaine</h2></div>
     <table>${d.domains.map((x) => { const j = x.expires ? days(x.expires) : null; return `<tr><td>${esc(x.domain)}</td><td class="r" style="${j !== null && j < 45 ? 'color:var(--warn)' : ''}">${x.expires ? 'expire le ' + new Date(x.expires).toLocaleDateString('fr-FR') + ` (${j} j)` : 'date inconnue'}</td></tr>`; }).join('')}</table></article>`;
   const s = d.supabase;

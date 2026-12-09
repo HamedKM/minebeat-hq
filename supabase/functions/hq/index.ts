@@ -29,8 +29,9 @@ function tunisStarts() {
   return { day: new Date(day).toISOString(), week: new Date(day - 6 * 864e5).toISOString(), month: new Date(month).toISOString() };
 }
 
-const SITES = [
-  { id: 'quiet-sense', name: 'Quiet Sense', url: 'https://quiet-sense.com' },
+const SITES: { id: string; name: string; url: string; api?: string }[] = [
+  // Quiet Sense : la page d'accueil ET la liste des capes (/api/products), qui dépend de la base D1
+  { id: 'quiet-sense', name: 'Quiet Sense', url: 'https://quiet-sense.com', api: 'https://quiet-sense.com/api/products' },
   { id: 'bjr', name: 'Billie Jean Records', url: 'https://billiejeanrecords.com' },
   { id: 'floriqa', name: 'Floriqa', url: 'https://floriqa.xyz' },
   { id: 'minebeat', name: 'Minebeat Studios', url: 'https://minebeatstudios.com' },
@@ -46,7 +47,18 @@ async function checkSite(s: typeof SITES[number]) {
   try {
     const r = await timed(fetch(s.url, { redirect: 'follow', headers: { 'User-Agent': 'MinebeatHQ/1.0' } }), 9000);
     await r.body?.cancel();
-    return { ...s, ok: r.status < 500, status: r.status, ms: Date.now() - t };
+    if (r.status >= 500 || !s.api) return { ...s, ok: r.status < 500, status: r.status, ms: Date.now() - t };
+    // la page répond : on vérifie aussi que la liste des capes sort bien de la base
+    try {
+      const a = await timed(fetch(s.api, { headers: { 'User-Agent': 'MinebeatHQ/1.0', Accept: 'application/json' } }), 9000);
+      const j = a.ok ? await a.json().catch(() => null) : (await a.body?.cancel(), null);
+      const n = Array.isArray(j?.products) ? j.products.length : -1;
+      if (n > 0) return { ...s, ok: true, status: r.status, ms: Date.now() - t, api_status: a.status, products: n };
+      return { ...s, ok: false, status: a.status, ms: Date.now() - t, api_status: a.status, products: Math.max(0, n),
+        error: a.ok ? 'La liste des capes est vide ou illisible' : `La liste des capes ne répond pas (erreur ${a.status})` };
+    } catch (e) {
+      return { ...s, ok: false, status: 0, ms: Date.now() - t, error: 'Liste des capes : ' + String((e as any)?.message || e) };
+    }
   } catch (e) {
     return { ...s, ok: false, status: 0, ms: Date.now() - t, error: String((e as any)?.message || e) };
   }
@@ -332,7 +344,7 @@ async function scan(db: any) {
   }
   for (const s of d.sites) {
     const n = s.ok ? 0 : (st.down[s.id] || 0) + 1;
-    if (n === 2) out.push({ title: '🔴 Site hors ligne', body: `${s.name} ne répond plus`, url: HQ, tag: 'down-' + s.id });
+    if (n === 2) out.push({ title: '🔴 Site hors ligne', body: (s as any).error && (s as any).api_status !== undefined ? `${s.name} : ${(s as any).error}` : `${s.name} ne répond plus`, url: HQ, tag: 'down-' + s.id });
     if (n === 0 && (st.down[s.id] || 0) >= 2) out.push({ title: '🟢 Site rétabli', body: `${s.name} répond de nouveau`, url: HQ, tag: 'down-' + s.id });
     st.down[s.id] = n;
   }
