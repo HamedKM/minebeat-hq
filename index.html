@@ -171,6 +171,7 @@ function todos(d) {
   for (const s of d.sites) if (!s.ok) add('bad', `${s.name} ne répond pas`, 'Infrastructure', s.url);
   { const c = d.cloudflare; if (c && !c.error) {
     if (c.d1_rows_read >= c.limits.d1_rows_read * c.alert_ratio) add('bad', `Base Quiet Sense : ${Math.round(c.d1_rows_read / c.limits.d1_rows_read * 100)} % des lectures du jour utilisées`, 'Cloudflare', 'https://dash.cloudflare.com/9b762959cabdf2dcdcd902f0d7981d7e/workers/d1');
+    if (c.kv_reads >= c.limits.kv_reads * c.alert_ratio) add('bad', `Photos (KV) : ${Math.round(c.kv_reads / c.limits.kv_reads * 100)} % des lectures du jour utilisées`, 'Cloudflare', 'https://dash.cloudflare.com/9b762959cabdf2dcdcd902f0d7981d7e/workers/kv/namespaces');
     if (c.workers_requests >= c.limits.workers_requests * c.alert_ratio) add('bad', `${Math.round(c.workers_requests / c.limits.workers_requests * 100)} % des requêtes Workers du jour utilisées`, 'Cloudflare', 'https://dash.cloudflare.com/9b762959cabdf2dcdcd902f0d7981d7e/workers');
   } }
   const qs = P.quiet_sense;
@@ -349,11 +350,12 @@ function renderInfra(d) {
     <div class="card-f"><a href="https://supabase.com/dashboard/project/jzzxetoejcgzajekceos" target="_blank" rel="noopener">Tableau Supabase ↗</a></div></article>`;
   const c = d.cloudflare;
   const cfRow = (label, v, max) => `<div class="list"><div class="row"><span class="grow">${label}</span><span class="muted">${n(v)} / ${n(max)}</span></div>${bar(v, max)}</div>`;
-  const cfc = !c ? '' : `<article class="card"><div class="card-h"><h2 class="grow">Cloudflare · quotas du jour</h2>${c.error ? '' : (c.d1_rows_read >= c.limits.d1_rows_read * c.alert_ratio || c.workers_requests >= c.limits.workers_requests * c.alert_ratio) ? '<span class="pill bad">plus de 70 %</span>' : '<span class="pill ok">ok</span>'}</div>
+  const cfc = !c ? '' : `<article class="card"><div class="card-h"><h2 class="grow">Cloudflare · quotas du jour</h2>${c.error ? '' : (c.d1_rows_read >= c.limits.d1_rows_read * c.alert_ratio || c.workers_requests >= c.limits.workers_requests * c.alert_ratio || c.kv_reads >= c.limits.kv_reads * c.alert_ratio) ? '<span class="pill bad">plus de 70 %</span>' : '<span class="pill ok">ok</span>'}</div>
     ${c.error ? `<div class="err">${esc(c.error)}</div>` : `
     ${cfRow('Lignes lues D1 (Quiet Sense)', c.d1_rows_read, c.limits.d1_rows_read)}
     ${cfRow('Lignes écrites D1', c.d1_rows_written, c.limits.d1_rows_written)}
     ${cfRow('Requêtes Workers', c.workers_requests, c.limits.workers_requests)}
+    ${c.kv_reads == null ? `<div class="err">Lectures KV : ${esc(c.kv_error || 'indisponibles')}</div>` : cfRow('Lectures KV (photos)', c.kv_reads, c.limits.kv_reads) + cfRow('Écritures KV', c.kv_writes, c.limits.kv_writes)}
     <div class="row"><span class="grow muted">Remise à zéro chaque jour à 1 h (heure de Tunis) · alerte à 70 %</span></div>`}
     <div class="card-f"><a href="https://dash.cloudflare.com/9b762959cabdf2dcdcd902f0d7981d7e/workers/d1" target="_blank" rel="noopener">Tableau Cloudflare ↗</a></div></article>`;
   $('#infra').innerHTML = sites + doms + cfc + supa;
